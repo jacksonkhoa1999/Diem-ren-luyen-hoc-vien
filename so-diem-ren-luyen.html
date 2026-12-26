@@ -83,122 +83,9 @@ function resub(){
  unsubs.push(S.db.collection('lop/'+S.cid+'/thang').onSnapshot(sn=>{const m={};sn.docs.forEach(d=>{m[d.id]=(d.data().records||[])});S.allm=m;render()},e=>toast(e.message)));
  unsubs.push(S.db.doc(mpath()).onSnapshot(s=>{S.rec=s.exists?(s.data().records||[]):[];render()},e=>toast(e.message)));
 }
-function createLocalDb(){
- const KEY='so_diem_ren_luyen_db_v1';
- const clone=v=>JSON.parse(JSON.stringify(v));
- const norm=p=>String(p||'').replace(/^\/+|\/+$/g,'');
- const load=()=>{
-  try{
-   const raw=localStorage.getItem(KEY);
-   const parsed=raw?JSON.parse(raw):{};
-   return (parsed&&typeof parsed==='object'&&!Array.isArray(parsed))?parsed:{};
-  }catch(e){return{}}
- };
- const persist=docs=>{localStorage.setItem(KEY,JSON.stringify(docs))};
- const listeners=new Set();
- const emit=(l,docs)=>{
-  if(!l.active)return;
-  if(l.type==='doc'){
-   const exists=Object.prototype.hasOwnProperty.call(docs,l.path);
-   l.cb({exists,id:l.path.split('/').pop(),data:()=>exists?clone(docs[l.path]):undefined});
-  }else{
-   const prefix=l.path+'/';
-   const items=Object.keys(docs)
-    .filter(k=>k.startsWith(prefix)&&!k.slice(prefix.length).includes('/'))
-    .map(k=>({id:k.slice(prefix.length),data:()=>clone(docs[k])}));
-   l.cb({docs:items});
-  }
- };
- const notify=changedPath=>{
-  const docs=load();
-  listeners.forEach(l=>{
-   if(!l.active)return;
-   if(changedPath==null){emit(l,docs);return}
-   if(l.type==='doc'&&l.path===changedPath)emit(l,docs);
-   else if(l.type==='col'&&changedPath.startsWith(l.path+'/')&&!changedPath.slice(l.path.length+1).includes('/'))emit(l,docs);
-  });
- };
- if(typeof window!=='undefined'&&window.addEventListener){
-  window.addEventListener('storage',e=>{if(e.key===KEY)notify(null)});
- }
- const subscribe=(type,path,cb)=>{
-  const l={type,path:norm(path),cb,active:true};
-  listeners.add(l);
-  const run=()=>emit(l,load());
-  if(typeof queueMicrotask==='function')queueMicrotask(run);else Promise.resolve().then(run);
-  return()=>{l.active=false;listeners.delete(l)};
- };
- return{
-  _isLocal:true,
-  _export:()=>load(),
-  _import:newDocs=>{persist(clone(newDocs));notify(null)},
-  doc:path=>{
-   const p=norm(path);
-   return{
-    set:data=>{
-     try{
-      const docs=load();
-      docs[p]=clone(data);
-      persist(docs);
-      notify(p);
-      return Promise.resolve();
-     }catch(e){return Promise.reject(e)}
-    },
-    onSnapshot:cb=>subscribe('doc',p,cb)
-   };
-  },
-  collection:path=>({
-   onSnapshot:cb=>subscribe('col',path,cb)
-  })
- };
-}
-function exportBackup(){
- if(!S.db||!S.db._export)return toast('Không hỗ trợ sao lưu ở chế độ này');
- const payload={version:1,exportedAt:new Date().toISOString(),docs:S.db._export()};
- const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
- const url=URL.createObjectURL(blob);
- const a=document.createElement('a');
- a.href=url;a.download=`so-diem-ren-luyen-${today}.json`;
- document.body.appendChild(a);a.click();a.remove();
- URL.revokeObjectURL(url);
- toast('Đã tải file sao lưu JSON');
-}
-function importBackup(el){
- const f=el&&el.files&&el.files[0];if(!f)return;
- el.value='';
- const fr=new FileReader();
- fr.onload=()=>{
-  let parsed;
-  try{parsed=JSON.parse(String(fr.result||''))}catch(e){return toast('File sao lưu không hợp lệ')}
-  let docs=null;
-  if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed)){
-   if(parsed.docs&&typeof parsed.docs==='object'&&!Array.isArray(parsed.docs)){
-    docs=parsed.docs;
-   }else{
-    const keys=Object.keys(parsed);
-    if(keys.length&&keys.every(k=>/^(lop|settings)\//.test(k)))docs=parsed;
-   }
-  }
-  if(!docs)return toast('File sao lưu không hợp lệ');
-  if(!window.confirm('Khôi phục sẽ ghi đè dữ liệu hiện tại trên trình duyệt này. Bạn có chắc muốn tiếp tục?'))return;
-  try{
-   S.cid='';
-   S.db._import(docs);
-   toast('Đã khôi phục dữ liệu thành công');
-  }catch(e){
-   toast('Khôi phục thất bại: '+(e.message||'lỗi không rõ'));
-  }
- };
- fr.onerror=()=>toast('Không đọc được file sao lưu');
- fr.readAsText(f,'utf-8');
-}
 async function init(){
- try{
-  if(typeof claude!=='undefined'&&claude&&typeof claude.use==='function'){
-   S.db=await claude.use('db');
-  }
- }catch(e){}
- if(!S.db)S.db=createLocalDb();
+ S.db=await claude.use('db');
+ if(!S.db){render();return}
  S.db.doc('settings/gsheets').onSnapshot(d=>{
   if(d.exists){const v=d.data();S.gs.url=v.url||'';S.gs.token=v.token||'';render()}
  },()=>{});
@@ -426,7 +313,7 @@ function render(){
  const st=S.cls?.students||[];
  let h=`<h1>📒 Sổ điểm rèn luyện</h1><div class="bar"><select onchange="setC(this.value)">${Object.entries(S.classes).map(([id,c])=>`<option value="${id}" ${id===S.cid?'selected':''}>${esc(c.name)}</option>`).join('')||'<option>Chưa có lớp</option>'}</select>
  <input type="month" value="${S.month}" onchange="setM(this.value)">
- <input placeholder="Tên lớp mới, vd 12A06" value="${esc(S.newc)}" oninput="S.newc=this.value" style="width:160px"><button class="btn g" onclick="addClass()">+ Thêm lớp</button>${S.db&&S.db._isLocal?`<button class="btn g" onclick="exportBackup()" title="Tải file sao lưu JSON">💾 Sao lưu</button><button class="btn g" onclick="document.getElementById('impJson').click()" title="Khôi phục dữ liệu từ file JSON">📂 Khôi phục</button><input id="impJson" type="file" accept=".json,application/json" style="display:none" onchange="importBackup(this)">`:''}</div>`;
+ <input placeholder="Tên lớp mới, vd 12A06" value="${esc(S.newc)}" oninput="S.newc=this.value" style="width:160px"><button class="btn g" onclick="addClass()">+ Thêm lớp</button></div>`;
  if(!S.cid){A.innerHTML=h+'<div class="card">Nhập tên lớp ở trên rồi bấm “Thêm lớp” để bắt đầu.</div>';return}
  h+=`<div class="tabs">${[['log','Ghi nhận lỗi'],['sum','Bảng tổng hợp'],['year','Tổng kết học kỳ'],['ros','Danh sách lớp ('+st.length+')']].map(t=>`<button class="${S.tab===t[0]?'on':''}" onclick="S.tab='${t[0]}';render()">${t[1]}</button>`).join('')}</div>`;
  if(S.tab==='log'){
